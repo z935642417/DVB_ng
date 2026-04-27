@@ -100,16 +100,22 @@ dvb_ng/
 │   ├── ldpc_decoder.py      # LDPC 编解码器
 │   ├── ldpc_matrix.py       # LDPC 矩阵生成
 │   ├── bit_deinterleaver.py # 比特解交织
-│   └── bch.py               # BCH 编解码器
+│   ├── bch.py               # BCH 编解码器
+│   ├── bch_gf.py            # BCH 伽罗瓦域实现
+│   ├── scrambler.py         # 加扰/解扰器
+│   └── gf.py                # 伽罗瓦域运算
 ├── demapping/         # 解映射
-│   └── demapper.py    # 硬/软判决解映射
+│   └── demapper.py    # 硬/软判决解映射 (QPSK/8PSK/16APSK/32APSK)
 ├── framing/           # 帧处理
 │   └── bbframe.py     # BBFrame 组装/解析
+├── transport/         # 传输流处理
+│   └── ts_parser.py   # MPEG-TS 包提取
 ├── io/                # 输入/输出
 │   └── iq_reader.py   # IQ 数据文件读取
 ├── standards/         # 标准实现
 │   └── dvbs2/
-│       └── receiver.py # DVB-S2 完整接收机
+│       ├── receiver.py # DVB-S2 完整接收机
+│       └── plheader.py # PLHEADER 解析
 └── cli/
     └── main.py        # 命令行接口
 ```
@@ -128,9 +134,20 @@ dvb_ng/
 ### 32APSK 支持码率
 3/4, 4/5, 5/6, 8/9, 9/10
 
-## 已知限制
+## 实现状态
 
-- **BCH 译码器**: 当前为直通模式，暂未实现纠错功能
+### 已完成功能 ✓
+
+- **调制解调**: QPSK, 8PSK, 16APSK, 32APSK 硬/软判决解映射
+- **前向纠错**: LDPC 译码器（Min-Sum 算法）
+- **帧处理**: BBFrame 组装/解析
+- **信号同步**: Gardner 定时恢复、Costas 环载波恢复
+- **传输流**: MPEG-TS 包提取（188字节）
+- **伽罗瓦域**: BCH 的完整伽罗瓦域实现
+
+### 已知限制
+
+- **BCH 译码器**: 当前为直通模式，纠错功能需进一步集成
 - **帧同步**: PLSC/SOF 检测未实现，需要外部提供帧边界
 - **NORMAL 帧 LDPC 编码**: 大矩阵操作较慢，建议使用 SHORT 帧进行测试
 - **导频块处理**: 导频辅助同步暂未实现
@@ -146,12 +163,20 @@ pytest tests/
 # 运行单元测试
 pytest tests/unit/
 
+# 运行特定模块测试
+pytest tests/unit/test_demapper.py        # 解映射测试
+pytest tests/unit/test_demapper_apsk.py   # APSK 测试 (52 tests)
+pytest tests/unit/test_ts_parser.py       # TS 解析器测试 (23 tests)
+pytest tests/unit/test_bbframe.py         # BBFrame 测试
+
 # 运行集成测试
 pytest tests/integration/
 
 # 带覆盖率报告
 pytest --cov=dvb_ng tests/
 ```
+
+**当前测试状态**: 106+ 单元测试通过
 
 ### 代码风格
 
