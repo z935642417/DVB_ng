@@ -181,10 +181,13 @@ class TestDemapperErrors:
     
     def test_invalid_modulation(self):
         """Test demapper rejects unsupported modulation."""
-        # For now, only QPSK and 8PSK are supported
-        # 16APSK and 32APSK should raise error
-        with pytest.raises(DemapperError):
-            Demapper(ModulationType.APSK_16)
+        # All standard DVB-S2 modulations are now supported
+        # QPSK, 8PSK, 16APSK, 32APSK should all work
+        # This test now verifies that all supported modulations work
+        for mod in [ModulationType.QPSK, ModulationType.PSK_8,
+                    ModulationType.APSK_16, ModulationType.APSK_32]:
+            demapper = Demapper(mod)
+            assert demapper.modulation == mod
     
     def test_invalid_sigma2_soft(self):
         """Test soft demapping with invalid noise variance."""

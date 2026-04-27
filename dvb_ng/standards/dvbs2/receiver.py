@@ -6,7 +6,7 @@ Complete receive chain implementation:
 """
 
 import numpy as np
-from typing import Optional, Union, Dict, Any
+from typing import Optional, Union, Dict, Any, List
 
 from dvb_ng.core.types import (
     ModulationType, CodeRate, RollOff, FrameType,
@@ -27,6 +27,7 @@ from dvb_ng.fec.ldpc_matrix import LDPCMatrix
 from dvb_ng.fec.bch import BCHDecoder, BCHCodeParameters
 
 from dvb_ng.framing.bbframe import BBFrameAssembler, BBFrameHeader
+from dvb_ng.transport.ts_parser import TSParser
 
 
 class ReceiverError(ValueError):
@@ -143,6 +144,12 @@ class DVB_S2_Receiver:
             code_rate=self.config.code_rate,
         )
         self.bch_decoder = BCHDecoder(params=bch_params)
+        
+        # TS parser for extracting MPEG-TS packets
+        self.ts_parser = TSParser(sync_byte=0x47)
+        
+        # BBFrame assembler
+        self.bbframe_assembler = BBFrameAssembler(frame_type=self.config.frame_type)
     
     def _stage_ddc(
         self, 
@@ -413,4 +420,58 @@ class DVB_S2_Receiver:
             'frames_failed': self._frames_failed,
             'timing_status': self.timing_recovery.get_status(),
             'carrier_status': self.carrier_recovery.get_status(),
+        }
+    
+    def extract_ts_from_bbframe(self, bbframe_bits: np.ndarray) -> List[bytes]:
+        """Extract MPEG-TS packets from BBFrame.
+        
+        Args:
+            bbframe_bits: BBFrame as bit array
+            
+        Returns:
+            List of TS packets (each 188 bytes)
+        """
+        return self.ts_parser.extract_ts_packets(bbframe_bits)
+    
+    def process_to_ts(
+        self,
+        signal: np.ndarray,
+        if_frequency: float = 0.0,
+    ) -> Dict[str, Any]:
+        """Process signal through receive chain and extract TS packets.
+        
+        This is a convenience method that processes the signal and attempts
+        to extract MPEG-TS packets from the result.
+        
+        Args:
+            signal: Input signal (real IF or complex baseband)
+            if_frequency: IF center frequency (0 for baseband)
+            
+        Returns:
+            Dictionary with processing results including:
+            {
+                'ts_packets': List of TS packets,
+                'num_ts_packets': Number of packets extracted,
+                'ts_bytes': Raw TS bytes,
+                'symbols': Recovered symbols,
+                'snr_db': Estimated SNR,
+            }
+        """
+        # Process through receive chain
+        result = self.process(signal, if_frequency=if_frequency)
+        
+        # For now, we return the raw results without TS extraction
+        # since full frame synchronization is needed for proper TS extraction
+        # In a complete implementation, this would:
+        # 1. Decode LDPC/BCH to get BBFrame bits
+        # 2. Extract TS packets from BBFrame
+        
+        return {
+            'ts_packets': [],  # Placeholder - would be populated after frame sync
+            'num_ts_packets': 0,
+            'ts_bytes': b'',
+            'symbols': result['symbols'],
+            'snr_db': result['snr_db'],
+            'num_symbols': result['num_symbols'],
+            'llr': result['llr'],
         }
