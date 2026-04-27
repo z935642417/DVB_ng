@@ -20,6 +20,20 @@ from typing import Optional, List, Tuple, Dict
 
 from dvb_ng.fec.ldpc_matrix import LDPCMatrix, LDPCCodeParameters
 
+# Try to import scipy sparse for optimized matrix operations
+try:
+    from scipy import sparse
+    _HAS_SCIPY_SPARSE = True
+except ImportError:
+    _HAS_SCIPY_SPARSE = False
+
+# Import quasi-cyclic encoder for optimized encoding
+try:
+    from dvb_ng.fec.qc_encoder import QuasiCyclicLDPCEncoder
+    _USE_QC_ENCODER = True
+except ImportError:
+    _USE_QC_ENCODER = False
+
 
 @dataclass
 class MinSumConfig:
@@ -87,26 +101,39 @@ class LDPCEncoder:
             return
         
         self.params = params
-        self.matrix = LDPCMatrix(params)
-        self.H = self.matrix.H.astype(np.int32)
         
-        # Split H into info part and parity part
-        k = self.params.k
-        self.H_info = self.H[:, :k].copy()
-        self.H_parity = self.H[:, k:].copy()
-        
-        # Determine encoding method
+        # Determine encoding method first
         cache_key = (params.frame_type, params.code_rate)
         if cache_key in self._encoding_method_cache:
             self._encoding_method = self._encoding_method_cache[cache_key]
             if hasattr(self, '_use_gaussian') and self._use_gaussian:
                 self.H_parity_inv = self._matrix_inv_cache[cache_key]
+            if hasattr(self, '_qc_encoder'):
+                self._qc_encoder = self._encoder_cache[cache_key]._qc_encoder
         else:
-            # For small matrices, use Gaussian elimination
-            # For large matrices, use back-substitution
-            if self.params.m <= 10000:  # Short frame - use Gaussian
+            # Check if we can use quasi-cyclic encoder for Normal frames
+            if _USE_QC_ENCODER and params.frame_type.value == 'normal' and params.n >= 64800:
+                self._encoding_method = 'quasi_cyclic'
+                self._qc_encoder = QuasiCyclicLDPCEncoder(params)
+            elif self.params.m <= 10000:  # Short frame - use Gaussian
                 self._encoding_method = 'gaussian'
                 self._use_gaussian = True
+            else:
+                self._encoding_method = 'backsub'
+            
+            self._encoding_method_cache[cache_key] = self._encoding_method
+        
+        # Only create full matrices for non-quasi-cyclic methods
+        if self._encoding_method != 'quasi_cyclic':
+            self.matrix = LDPCMatrix(params)
+            self.H = self.matrix.H.astype(np.int32)
+            
+            # Split H into info part and parity part
+            k = self.params.k
+            self.H_info = self.H[:, :k].copy()
+            self.H_parity = self.H[:, k:].copy()
+            
+            if self._encoding_method == 'gaussian':
                 self._precompute_encoding_matrix()
                 self._matrix_inv_cache[cache_key] = self.H_parity_inv
             else:  # Normal frame - use back-substitution
@@ -272,6 +299,10 @@ class LDPCEncoder:
         
         message = message.astype(np.int32)
         
+        # Use quasi-cyclic encoder if available (faster for Normal frames)
+        if self._encoding_method == 'quasi_cyclic' and hasattr(self, '_qc_encoder'):
+            return self._qc_encoder.encode(message)
+        
         # Compute syndrome: H_info * message^T
         syndrome = (self.H_info @ message) % 2
         
@@ -331,6 +362,7 @@ class LDPCDecoder:
         Creates:
         - check_nodes: list of variable indices for each check node
         - var_nodes: list of check indices for each variable node
+        - H_sparse: scipy sparse matrix for fast syndrome computation (if available)
         """
         H = self.matrix.H
         m, n = H.shape
@@ -349,6 +381,12 @@ class LDPCDecoder:
         
         # Precompute total number of edges
         self.num_edges = int(np.sum(H))
+        
+        # Create sparse matrix for fast syndrome computation
+        if _HAS_SCIPY_SPARSE:
+            self.H_sparse = sparse.csr_matrix(H.astype(np.int32))
+        else:
+            self.H_sparse = None
     
     def encode(self, message: np.ndarray) -> np.ndarray:
         """Encode a message using systematic encoding.
@@ -415,8 +453,11 @@ class LDPCDecoder:
             # Positive LLR -> 0, Negative LLR -> 1
             codeword = (L_total < 0).astype(np.uint8)
             
-            # Step 4: Check parity equations
-            syndrome = (self.matrix.H @ codeword) % 2
+            # Step 4: Check parity equations (use sparse matrix if available)
+            if self.H_sparse is not None:
+                syndrome = (self.H_sparse @ codeword) % 2
+            else:
+                syndrome = (self.matrix.H @ codeword) % 2
             num_satisfied = m - int(np.sum(syndrome))
             
             if self.config.early_termination and np.all(syndrome == 0):
@@ -429,7 +470,10 @@ class LDPCDecoder:
         
         # Max iterations reached
         codeword = (L_total < 0).astype(np.uint8)
-        syndrome = (self.matrix.H @ codeword) % 2
+        if self.H_sparse is not None:
+            syndrome = (self.H_sparse @ codeword) % 2
+        else:
+            syndrome = (self.matrix.H @ codeword) % 2
         num_satisfied = m - int(np.sum(syndrome))
         success = np.all(syndrome == 0)
         
