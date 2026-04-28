@@ -520,6 +520,34 @@ class TestAPSKErrorHandling:
         assert len(bits) == 0
 
 
+class TestHighAPSKDemapping:
+    """Tests for 64/128/256APSK demapping (DVB-S2X)."""
+
+    def test_64apsk_create_demapper(self):
+        d = Demapper(ModulationType.APSK_64, CodeRate.R_3_4)
+        assert d.bits_per_symbol == 6
+
+    def test_64apsk_hard_demap(self):
+        d = Demapper(ModulationType.APSK_64, CodeRate.R_3_4)
+        syms = np.array([1 + 1j, -1 - 1j], dtype=np.complex64)
+        bits = d.demap_hard(syms)
+        assert len(bits) == 2 * 6
+
+    def test_128apsk_create_demapper(self):
+        d = Demapper(ModulationType.APSK_128, CodeRate.R_3_4)
+        assert d.bits_per_symbol == 7
+
+    def test_256apsk_create_demapper(self):
+        d = Demapper(ModulationType.APSK_256, CodeRate.R_3_4)
+        assert d.bits_per_symbol == 8
+
+    def test_256apsk_soft_demap(self):
+        d = Demapper(ModulationType.APSK_256, CodeRate.R_3_4)
+        syms = np.array([1 + 1j, -1 - 1j], dtype=np.complex64)
+        llr = d.demap_soft(syms, sigma2=0.1)
+        assert len(llr) == 2 * 8
+
+
 class TestAPSKMappingIntegrity:
     """Tests to verify APSK bit mapping integrity."""
     

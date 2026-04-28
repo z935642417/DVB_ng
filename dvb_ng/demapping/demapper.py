@@ -7,6 +7,9 @@ import numpy as np
 from typing import Union, Optional
 
 from dvb_ng.core.types import ModulationType, BitLLR, CodeRate
+from dvb_ng.demapping.apsk_high import (
+    get_64apsk_constellation, get_128apsk_constellation, get_256apsk_constellation,
+)
 
 
 class DemapperError(ValueError):
@@ -73,11 +76,14 @@ class Demapper:
             ModulationType.QPSK,
             ModulationType.PSK_8,
             ModulationType.APSK_16,
-            ModulationType.APSK_32
+            ModulationType.APSK_32,
+            ModulationType.APSK_64,
+            ModulationType.APSK_128,
+            ModulationType.APSK_256,
         ):
             raise DemapperError(
                 f"Modulation {modulation.value} not supported. "
-                f"Supported: QPSK, 8PSK, 16APSK, 32APSK"
+                f"Supported: QPSK, 8PSK, 16APSK, 32APSK, 64APSK, 128APSK, 256APSK"
             )
         
         # Set bits per symbol
@@ -86,6 +92,9 @@ class Demapper:
             ModulationType.PSK_8: 3,
             ModulationType.APSK_16: 4,
             ModulationType.APSK_32: 5,
+            ModulationType.APSK_64: 6,
+            ModulationType.APSK_128: 7,
+            ModulationType.APSK_256: 8,
         }[modulation]
         
         # Initialize constellation points
@@ -106,6 +115,12 @@ class Demapper:
             self._init_16apsk()
         elif self.modulation == ModulationType.APSK_32:
             self._init_32apsk()
+        elif self.modulation == ModulationType.APSK_64:
+            self._init_64apsk()
+        elif self.modulation == ModulationType.APSK_128:
+            self._init_128apsk()
+        elif self.modulation == ModulationType.APSK_256:
+            self._init_256apsk()
     
     def _init_qpsk(self):
         """Initialize QPSK constellation."""
@@ -253,6 +268,18 @@ class Demapper:
         
         # Normalize to average power = 1
         self._normalize_power()
+    
+    def _init_64apsk(self):
+        self._constellation, self._bit_mapping = get_64apsk_constellation(self.code_rate or CodeRate.R_3_4)
+        self._constellation = self._constellation.astype(np.complex64)
+
+    def _init_128apsk(self):
+        self._constellation, self._bit_mapping = get_128apsk_constellation(self.code_rate or CodeRate.R_3_4)
+        self._constellation = self._constellation.astype(np.complex64)
+
+    def _init_256apsk(self):
+        self._constellation, self._bit_mapping = get_256apsk_constellation(self.code_rate or CodeRate.R_3_4)
+        self._constellation = self._constellation.astype(np.complex64)
     
     def _normalize_power(self):
         """Normalize constellation to average power = 1."""
