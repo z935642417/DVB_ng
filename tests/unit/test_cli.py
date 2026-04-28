@@ -9,6 +9,11 @@ from unittest.mock import patch, MagicMock
 import numpy as np
 import tempfile
 import os
+import importlib
+
+# Use importlib to get the actual main module, bypassing the 'main' function
+# in dvb_ng.cli.__init__.py that shadows the module name.
+_CLI_MAIN = importlib.import_module('dvb_ng.cli.main')
 
 
 class TestCLIHelp:
@@ -86,7 +91,7 @@ class TestCLIRequiredArgs:
         
         try:
             # Mock the receiver to avoid actual processing
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {
                     'symbols': np.array([1+1j, 2+2j]),
@@ -126,7 +131,7 @@ class TestCLIOptionalArgs:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {'symbols': np.array([1+1j])}
                 mock_receiver.return_value = mock_instance
@@ -162,7 +167,7 @@ class TestCLIOptionalArgs:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {'symbols': np.array([1+1j])}
                 mock_receiver.return_value = mock_instance
@@ -228,7 +233,7 @@ class TestCLIOptionalArgs:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {'symbols': np.array([1+1j])}
                 mock_receiver.return_value = mock_instance
@@ -262,7 +267,7 @@ class TestCLIOptionalArgs:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {'symbols': np.array([1+1j])}
                 mock_receiver.return_value = mock_instance
@@ -326,7 +331,7 @@ class TestCLIOptionalArgs:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {'symbols': np.array([1+1j])}
                 mock_receiver.return_value = mock_instance
@@ -360,7 +365,7 @@ class TestCLIOptionalArgs:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {'symbols': np.array([1+1j])}
                 mock_receiver.return_value = mock_instance
@@ -427,7 +432,7 @@ class TestCLIExitCodes:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {
                     'symbols': np.array([1+1j, 2+2j]),
@@ -489,7 +494,7 @@ class TestCLIExitCodes:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.side_effect = Exception("Processing failed")
                 mock_receiver.return_value = mock_instance
@@ -524,7 +529,7 @@ class TestCLIProgressOutput:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {
                     'symbols': np.array([1+1j, 2+2j]),
@@ -560,7 +565,7 @@ class TestCLIProgressOutput:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {
                     'symbols': np.array([1+1j, 2+2j]),
@@ -601,7 +606,7 @@ class TestCLIIntegration:
             output_path = f.name
         
         try:
-            with patch('dvb_ng.cli.main.DVB_S2_Receiver') as mock_receiver:
+            with patch.object(_CLI_MAIN, 'DVB_S2_Receiver') as mock_receiver:
                 mock_instance = MagicMock()
                 mock_instance.process.return_value = {
                     'symbols': np.array([1+1j, 2+2j]),
@@ -644,3 +649,12 @@ class TestCLIIntegration:
         
         # Click returns exit code 2 for file not found (path validation)
         assert result.exit_code == 2
+
+
+class TestCLIStandardOption:
+    def test_standard_option_in_help(self):
+        """Test --standard option appears in help."""
+        from dvb_ng.cli.main import cli
+        runner = CliRunner()
+        result = runner.invoke(cli, ['--help'])
+        assert '--standard' in result.output

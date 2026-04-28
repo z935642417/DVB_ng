@@ -112,6 +112,10 @@ def _auto_detect_sample_rate(filepath: str) -> float:
               is_flag=True,
               default=False,
               help='Enable verbose progress output')
+@click.option('--standard',
+              type=click.Choice(['s2', 's2x']),
+              default='s2',
+              help='DVB standard: s2 or s2x (default: s2)')
 def cli(input_file: str,
         output_file: str,
         modulation: str,
@@ -119,7 +123,8 @@ def cli(input_file: str,
         frame_type: str,
         samplerate: Optional[float],
         if_freq: float,
-        verbose: bool):
+        verbose: bool,
+        standard: str):
     """DVB-S2 receiver - demodulate and decode DVB-S2 signals.
     
     Process IQ data files and output decoded binary data.
@@ -159,9 +164,20 @@ def cli(input_file: str,
     # This can be adjusted based on actual signal characteristics
     symbol_rate = samplerate / 2
     
+    # Select config and receiver based on standard
+    if standard == 's2x':
+        from dvb_ng.standards.dvbs2x.config import DVBS2XConfig
+        from dvb_ng.standards.dvbs2x.receiver import DVBS2XReceiver
+        config_cls = DVBS2XConfig
+        receiver_cls = DVBS2XReceiver
+    else:
+        from dvb_ng.core.config import DVBS2Config
+        config_cls = DVBS2Config
+        receiver_cls = DVB_S2_Receiver
+
     # Create configuration
     try:
-        config = DVBS2Config(
+        config = config_cls(
             modulation=mod_type,
             code_rate=rate,
             rolloff=RollOff.R_0_20,
@@ -209,7 +225,7 @@ def cli(input_file: str,
         click.echo("Initializing receiver...", err=True)
     
     try:
-        receiver = DVB_S2_Receiver(config=config)
+        receiver = receiver_cls(config=config)
     except ReceiverError as e:
         click.echo(f"Receiver error: {e}", err=True)
         sys.exit(EXIT_INVALID_ARGS)
