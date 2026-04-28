@@ -51,6 +51,14 @@ class TestDVBS2ConfigInheritance:
         assert config.modulation.value == "QPSK"
 
 
+from dvb_ng.standards.dvbs2.receiver import DVB_S2_Receiver
+
+
+class TestDVB_S2_ReceiverInheritance:
+    def test_receiver_is_base_demodulator_subclass(self):
+        assert issubclass(DVB_S2_Receiver, BaseDemodulator)
+
+
 class TestExtendedTypes:
     def test_new_modulation_types_exist(self):
         """Test 64/128/256APSK are in ModulationType."""

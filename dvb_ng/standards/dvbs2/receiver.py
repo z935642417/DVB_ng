@@ -12,6 +12,7 @@ from dvb_ng.core.types import (
     ModulationType, CodeRate, RollOff, FrameType,
     DVB_S2_FECFRAME_SHORT, DVB_S2_FECFRAME_NORMAL
 )
+from dvb_ng.core.base import BaseDemodulator
 from dvb_ng.core.config import DVBS2Config
 
 from dvb_ng.dsp.ddc import DigitalDownConverter
@@ -35,7 +36,7 @@ class ReceiverError(ValueError):
     pass
 
 
-class DVB_S2_Receiver:
+class DVB_S2_Receiver(BaseDemodulator):
     """DVB-S2 receiver pipeline.
     
     Implements the complete receive chain for DVB-S2 signals:
