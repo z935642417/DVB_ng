@@ -6,6 +6,7 @@ Compatible with Python 3.8+.
 from dataclasses import dataclass
 from typing import Optional, Set, Dict
 
+from dvb_ng.core.base import BaseConfig
 from dvb_ng.core.types import (
     ModulationType,
     CodeRate,
@@ -44,7 +45,7 @@ DVB_S2_VALID_MODCOD: Dict[ModulationType, Set[CodeRate]] = {
 
 
 @dataclass
-class DVBS2Config:
+class DVBS2Config(BaseConfig):
     """Configuration for DVB-S2 demodulation.
     
     Attributes:

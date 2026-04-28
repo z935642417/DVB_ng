@@ -38,6 +38,19 @@ class TestBaseDemodulator:
         assert getattr(BaseDemodulator.reset, '__isabstractmethod__', False)
 
 
+from dvb_ng.core.config import DVBS2Config
+
+
+class TestDVBS2ConfigInheritance:
+    def test_dvbs2config_is_baseconfig_subclass(self):
+        assert issubclass(DVBS2Config, BaseConfig)
+
+    def test_dvbs2config_can_be_instantiated(self):
+        config = DVBS2Config()
+        assert isinstance(config, BaseConfig)
+        assert config.modulation.value == "QPSK"
+
+
 class TestExtendedTypes:
     def test_new_modulation_types_exist(self):
         """Test 64/128/256APSK are in ModulationType."""
