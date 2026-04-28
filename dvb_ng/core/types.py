@@ -20,6 +20,9 @@ class ModulationType(Enum):
     PSK_8 = "8PSK"
     APSK_16 = "16APSK"
     APSK_32 = "32APSK"
+    APSK_64 = "64APSK"    # DVB-S2X
+    APSK_128 = "128APSK"  # DVB-S2X
+    APSK_256 = "256APSK"  # DVB-S2X
 
 
 class CodeRate(Enum):
@@ -44,6 +47,9 @@ class CodeRate(Enum):
 
 class RollOff(Enum):
     """DVB-S2 roll-off factors."""
+    R_0_05 = 0.05   # DVB-S2X
+    R_0_10 = 0.10   # DVB-S2X
+    R_0_15 = 0.15   # DVB-S2X
     R_0_20 = 0.20
     R_0_25 = 0.25
     R_0_35 = 0.35
