@@ -1,6 +1,41 @@
 """Tests for abstract base classes and extended types."""
 import pytest
 from dvb_ng.core.types import ModulationType, RollOff
+from dvb_ng.core.base import BaseConfig, BaseDemodulator
+
+
+class TestBaseConfig:
+    def test_base_config_cannot_be_instantiated(self):
+        with pytest.raises(TypeError):
+            BaseConfig()
+
+    def test_validate_is_abstract(self):
+        assert hasattr(BaseConfig, 'validate')
+        assert getattr(BaseConfig.validate, '__isabstractmethod__', False)
+
+    def test_is_valid_modcod_is_abstract(self):
+        assert getattr(BaseConfig.is_valid_modcod, '__isabstractmethod__', False)
+
+    def test_get_bits_per_symbol_is_abstract(self):
+        assert getattr(BaseConfig.get_bits_per_symbol, '__isabstractmethod__', False)
+
+    def test_get_frame_length_is_abstract(self):
+        assert getattr(BaseConfig.get_frame_length, '__isabstractmethod__', False)
+
+
+class TestBaseDemodulator:
+    def test_base_demodulator_cannot_be_instantiated(self):
+        with pytest.raises(TypeError):
+            BaseDemodulator()
+
+    def test_process_is_abstract(self):
+        assert getattr(BaseDemodulator.process, '__isabstractmethod__', False)
+
+    def test_get_status_is_abstract(self):
+        assert getattr(BaseDemodulator.get_status, '__isabstractmethod__', False)
+
+    def test_reset_is_abstract(self):
+        assert getattr(BaseDemodulator.reset, '__isabstractmethod__', False)
 
 
 class TestExtendedTypes:
