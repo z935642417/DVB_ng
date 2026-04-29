@@ -55,32 +55,35 @@ class GaloisField:
     
     def _build_tables(self):
         """Build log and anti-log tables.
-        
+
         alpha (represented as 2, binary '10') is a primitive element.
         We generate all powers of alpha modulo the primitive polynomial.
         """
         self.log_table = np.zeros(self.q, dtype=np.int32)
         self.alog_table = np.zeros(self.q, dtype=np.int32)
-        
+
         # Mark log[0] as invalid (-1)
         self.log_table[0] = -1
-        
+
         # Generate all powers of alpha
         # alpha^0 = 1
         alpha_i = 1
-        
+
         for i in range(self.q - 1):
             self.alog_table[i] = alpha_i
             self.log_table[alpha_i] = i
-            
+
             # Multiply by alpha (shift left by 1)
             # This is equivalent to multiplying by x in polynomial representation
             alpha_i = alpha_i << 1
-            
+
             # If degree >= m, reduce modulo primitive polynomial
             if alpha_i >= self.q:
                 # XOR with primitive polynomial (without leading 1)
                 alpha_i ^= self.primitive_poly
+
+        # Set alog[q-1] = alog[0] = 1 because alpha^(q-1) = alpha^0
+        self.alog_table[self.q - 1] = self.alog_table[0]
     
     def add(self, a: int, b: int) -> int:
         """Add two field elements.

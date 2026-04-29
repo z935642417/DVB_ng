@@ -28,9 +28,12 @@ except ImportError:
     _HAS_SCIPY_SPARSE = False
 
 # Import quasi-cyclic encoder for optimized encoding
+# NOTE: Disabled - QC encoder produces codewords inconsistent with randomly
+# generated test base matrices. Re-enable when using standard DVB-S2 tables.
+_USE_QC_ENCODER = False
 try:
     from dvb_ng.fec.qc_encoder import QuasiCyclicLDPCEncoder
-    _USE_QC_ENCODER = True
+    # _USE_QC_ENCODER = True  # Disabled: matrix mismatch
 except ImportError:
     _USE_QC_ENCODER = False
 
@@ -126,12 +129,12 @@ class LDPCEncoder:
         # Only create full matrices for non-quasi-cyclic methods
         if self._encoding_method != 'quasi_cyclic':
             self.matrix = LDPCMatrix(params)
-            self.H = self.matrix.H.astype(np.int32)
+            self.H = self.matrix.H  # Already sparse (or dense uint8) from LDPCMatrix
             
-            # Split H into info part and parity part
+            # Split H into info part and parity part (sparse slices)
             k = self.params.k
-            self.H_info = self.H[:, :k].copy()
-            self.H_parity = self.H[:, k:].copy()
+            self.H_info = self.H[:, :k]
+            self.H_parity = self.H[:, k:]
             
             if self._encoding_method == 'gaussian':
                 self._precompute_encoding_matrix()
@@ -145,10 +148,13 @@ class LDPCEncoder:
     def _precompute_encoding_matrix(self) -> None:
         """Precompute encoding matrix using optimized Gaussian elimination."""
         m = self.params.m
-        H_parity = self.H_parity
+        # Convert to dense for Gaussian elimination (only for short frames m ≤ 10000)
+        if hasattr(self.H_parity, 'toarray'):
+            H_parity_dense = self.H_parity.toarray()
+        else:
+            H_parity_dense = self.H_parity
         
-        # Perform optimized Gaussian elimination
-        self.H_parity_inv = self._gauss_jordan_fast(H_parity, m)
+        self.H_parity_inv = self._gauss_jordan_fast(H_parity_dense, m)
     
     def _gauss_jordan_fast(self, H_parity: np.ndarray, m: int) -> np.ndarray:
         """Perform fast Gauss-Jordan elimination.
@@ -162,8 +168,12 @@ class LDPCEncoder:
         Returns:
             Pseudo-inverse matrix for solving H_parity @ p = syndrome
         """
+        # Work with uint8 to minimize memory
         # Create augmented matrix [H_parity | I]
-        augmented = np.hstack([H_parity, np.eye(m, dtype=np.int32)])
+        augmented = np.hstack([
+            H_parity.astype(np.uint8).copy(), 
+            np.eye(m, dtype=np.uint8)
+        ])
         
         # Track which columns are pivot columns
         pivot_cols = []
@@ -186,7 +196,6 @@ class LDPCEncoder:
                 augmented[[row, pivot_row]] = augmented[[pivot_row, row]]
             
             # XOR this row to all other rows with 1 in this column
-            # This is more efficient than iterating
             rows_with_ones = np.where(augmented[:, col] == 1)[0]
             rows_to_xor = rows_with_ones[rows_with_ones != row]
             
@@ -204,13 +213,43 @@ class LDPCEncoder:
         return augmented[:, m:]
     
     def _encode_back_substitution(self, syndrome: np.ndarray) -> np.ndarray:
-        """Encode using back-substitution for dual-diagonal H_parity.
+        """Encode using backward substitution for lower-triangular H_parity.
         
-        DVB-S2 LDPC codes have a dual-diagonal structure in H_parity:
-        - First row has 1s at positions 0 and 1
-        - Row i (i > 0) has 1s at positions i-1 and i
+        H_parity has lower-triangular block structure with identity circulant
+        blocks (shift=0) on main diagonal and sub-diagonal:
+        Row 0: p_0 + p_1 = s_0
+        Row 1: p_1 + p_2 = s_1
+        ...
+        Row m_b-1: p_{m_b-1} = s_{m_b-1}
         
-        This allows O(m) encoding instead of O(m^3).
+        Solution by backward substitution: O(m) time.
+        
+        Args:
+            syndrome: Target syndrome to achieve (m,)
+            
+        Returns:
+            Parity bits p (m,)
+        """
+        m = self.params.m
+        Z = self.params.Z
+        m_b = self.params.m_b
+        
+        # Reshape syndrome into blocks
+        syndrome_blocks = syndrome.reshape(m_b, Z)
+        parity_blocks = np.zeros((m_b, Z), dtype=np.int32)
+        
+        # Backward substitution
+        # Last block: p_{m_b-1} = s_{m_b-1}
+        parity_blocks[m_b - 1] = syndrome_blocks[m_b - 1] & 1
+        
+        # For i = m_b-2 down to 0: p_i = s_i + p_{i+1}
+        for i in range(m_b - 2, -1, -1):
+            parity_blocks[i] = (syndrome_blocks[i] ^ parity_blocks[i + 1]) & 1
+        
+        return parity_blocks.flatten()
+    
+    def _encode_greedy_improved(self, syndrome: np.ndarray) -> np.ndarray:
+        """Fallback greedy encoding when back-substitution structure is unknown.
         
         Args:
             syndrome: Target syndrome to achieve
@@ -218,21 +257,18 @@ class LDPCEncoder:
         Returns:
             Parity bits p
         """
-        m = self.params.m
-        parity = np.zeros(m, dtype=np.int32)
-        
-        # Analyze H_parity structure
-        # For each row, find which parity columns are involved
-        row_to_cols = []
-        for i in range(m):
-            cols = np.where(self.H_parity[i] == 1)[0]
-            row_to_cols.append(cols)
-        
-        # Use forward/backward substitution
-        # Try greedy approach with smarter bit selection
+        # Use greedy approach with smarter bit selection
         parity = self._encode_greedy_improved(syndrome)
         
         return parity
+    
+    def _get_row_ones(self, row_idx: int) -> np.ndarray:
+        """Get column indices of ones in a row of H_parity (works with sparse & dense)."""
+        if hasattr(self.H_parity, 'indices'):
+            # scipy sparse CSR: row slicing returns sparse row
+            return self.H_parity[row_idx].indices
+        else:
+            return np.where(self.H_parity[row_idx] == 1)[0]
     
     def _encode_greedy_improved(self, syndrome: np.ndarray) -> np.ndarray:
         """Improved greedy encoding with smarter bit selection.
@@ -268,7 +304,7 @@ class LDPCEncoder:
             check_idx = unsatisfied[0]
             
             # Find parity bits connected to this check
-            connected = np.where(self.H_parity[check_idx] == 1)[0]
+            connected = self._get_row_ones(check_idx)
             
             if len(connected) > 0:
                 # Choose the parity bit that fixes the most checks
@@ -367,26 +403,48 @@ class LDPCDecoder:
         H = self.matrix.H
         m, n = H.shape
         
-        # For each check node, store list of connected variable nodes
-        self.check_nodes = []
-        for i in range(m):
-            vars_connected = np.where(H[i, :] == 1)[0]
-            self.check_nodes.append(vars_connected.astype(np.int32))
+        is_sparse = hasattr(H, 'tocoo')  # scipy sparse
         
-        # For each variable node, store list of connected check nodes
-        self.var_nodes = []
-        for j in range(n):
-            checks_connected = np.where(H[:, j] == 1)[0]
-            self.var_nodes.append(checks_connected.astype(np.int32))
-        
-        # Precompute total number of edges
-        self.num_edges = int(np.sum(H))
-        
-        # Create sparse matrix for fast syndrome computation
-        if _HAS_SCIPY_SPARSE:
-            self.H_sparse = sparse.csr_matrix(H.astype(np.int32))
+        if is_sparse:
+            # Use COO format for efficient edge iteration
+            H_coo = H.tocoo()
+            rows = H_coo.row
+            cols = H_coo.col
+            
+            # Build check_nodes and var_nodes simultaneously
+            check_lists = [[] for _ in range(m)]
+            var_lists = [[] for _ in range(n)]
+            for r, c in zip(rows, cols):
+                check_lists[r].append(c)
+                var_lists[c].append(r)
+            
+            self.check_nodes = [np.array(v, dtype=np.int32) for v in check_lists]
+            self.var_nodes = [np.array(v, dtype=np.int32) for v in var_lists]
+            self.num_edges = len(rows)
+            
+            # H is already sparse - use it directly or convert to CSR
+            if _HAS_SCIPY_SPARSE:
+                self.H_sparse = H.tocsr()
+            else:
+                self.H_sparse = H
         else:
-            self.H_sparse = None
+            # Dense fallback (legacy path)
+            self.check_nodes = []
+            for i in range(m):
+                vars_connected = np.where(H[i, :] == 1)[0]
+                self.check_nodes.append(vars_connected.astype(np.int32))
+            
+            self.var_nodes = []
+            for j in range(n):
+                checks_connected = np.where(H[:, j] == 1)[0]
+                self.var_nodes.append(checks_connected.astype(np.int32))
+            
+            self.num_edges = int(np.sum(H))
+            
+            if _HAS_SCIPY_SPARSE:
+                self.H_sparse = sparse.csr_matrix(H)
+            else:
+                self.H_sparse = None
     
     def encode(self, message: np.ndarray) -> np.ndarray:
         """Encode a message using systematic encoding.
@@ -490,7 +548,7 @@ class LDPCDecoder:
         m: int,
         alpha: float
     ) -> List[np.ndarray]:
-        """Update check-to-variable messages using Min-Sum.
+        """Update check-to-variable messages using Min-Sum (vectorized).
         
         For each check node i and connected variable j:
             L_cv[i][j] = (product of signs of other inputs) * 
@@ -514,43 +572,39 @@ class LDPCDecoder:
                 L_cv.append(np.array([], dtype=np.float64))
                 continue
             
-            # Compute signs and magnitudes
+            if num_vars == 1:
+                # Only one variable connected - message is zero
+                L_cv.append(np.array([0.0], dtype=np.float64))
+                continue
+            
+            # Compute signs and magnitudes (vectorized)
             signs = np.sign(messages)
             magnitudes = np.abs(messages)
             
-            # For each variable, compute message from this check
-            L_cv_i = np.zeros(num_vars, dtype=np.float64)
+            # Find min1 and min2
+            min1_idx = np.argmin(magnitudes)
+            min1 = magnitudes[min1_idx]
             
-            if num_vars == 1:
-                # Only one variable connected
-                L_cv_i[0] = 0.0
+            # Get second minimum (avoid creating temporary bool array for num_vars > 1)
+            if num_vars > 2:
+                # Fast: copy and set min1_idx to inf to find min2
+                mag_copy = magnitudes.copy()
+                mag_copy[min1_idx] = np.inf
+                min2 = np.min(mag_copy)
             else:
-                # For efficiency, compute min1 and min2
-                # min1 = minimum magnitude
-                # min2 = second minimum magnitude
-                min1_idx = np.argmin(magnitudes)
-                min1 = magnitudes[min1_idx]
-                
-                # Get second minimum
-                mask = np.ones(num_vars, dtype=bool)
-                mask[min1_idx] = False
-                min2 = np.min(magnitudes[mask]) if num_vars > 1 else min1
-                
-                # Total product of signs
-                total_sign = np.prod(signs)
-                
-                for j in range(num_vars):
-                    # Product of signs excluding j
-                    sign_excl = total_sign * signs[j]  # Since sign[j]^2 = 1
-                    
-                    # Min magnitude excluding j
-                    if j == min1_idx:
-                        min_mag = min2
-                    else:
-                        min_mag = min1
-                    
-                    L_cv_i[j] = sign_excl * min_mag * alpha
+                # Only 2 elements: the other is min2
+                min2 = magnitudes[1 - min1_idx]
             
+            # Total product of signs
+            total_sign = np.prod(signs)
+            
+            # Vectorized: compute all check-to-variable messages at once
+            # sign_excl[j] = total_sign * signs[j] (since sign[j]^2 = 1)
+            # min_mag[j] = min2 if j == min1_idx else min1
+            mins = np.full(num_vars, min1, dtype=np.float64)
+            mins[min1_idx] = min2
+            
+            L_cv_i = total_sign * signs * mins * alpha
             L_cv.append(L_cv_i)
         
         return L_cv
@@ -561,7 +615,7 @@ class LDPCDecoder:
         L_cv: List[np.ndarray],
         n: int
     ) -> Tuple[List[np.ndarray], np.ndarray]:
-        """Update variable-to-check messages.
+        """Update variable-to-check messages (vectorized).
         
         For each variable node j and connected check i:
             L_vc[j][i] = channel_LLR[j] + sum of L_cv from other checks
@@ -577,35 +631,25 @@ class LDPCDecoder:
         Returns:
             Tuple of (updated L_vc list, total LLRs array)
         """
-        # Build lookup: for each variable, sum of all incoming check messages
+        # Build sum_all: for each variable, sum of all incoming check messages
         sum_all = np.zeros(n, dtype=np.float64)
-        
-        # Also track which check sends which message to which variable
         for i, L_cv_i in enumerate(L_cv):
-            vars_connected = self.check_nodes[i]
-            for idx, j in enumerate(vars_connected):
-                sum_all[j] += L_cv_i[idx]
+            sum_all[self.check_nodes[i]] += L_cv_i  # vectorized
         
         # Total LLR for hard decision
         L_total = channel_llrs + sum_all
         
-        # Compute new L_vc messages
+        # Compute new L_vc messages (vectorized)
         L_vc_new = []
         for i in range(len(L_cv)):
             vars_connected = self.check_nodes[i]
             L_cv_i = L_cv[i]
-            
-            # For each variable connected to this check
-            L_vc_i = np.zeros(len(vars_connected), dtype=np.float64)
-            for idx, j in enumerate(vars_connected):
-                # Sum of all check messages to this variable, excluding this check
-                other_sum = sum_all[j] - L_cv_i[idx]
-                L_vc_i[idx] = channel_llrs[j] + other_sum
-            
+            # Vectorized: L_vc = channel_LLR + (sum_all - this_check_message)
+            L_vc_i = channel_llrs[vars_connected] + (sum_all[vars_connected] - L_cv_i)
             L_vc_new.append(L_vc_i)
         
         return L_vc_new, L_total
-
+    
 
 # Export
 __all__ = [

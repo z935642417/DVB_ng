@@ -120,7 +120,7 @@ class BCHEncoder:
                 for j in range(len(divisor_clean)):
                     dividend[i + j] ^= divisor_clean[j]
         
-        remainder = dividend[len(divisor_clean) - 1:]
+        remainder = dividend[quotient_len:]
         return quotient, remainder
     
     def _gf2_poly_gcd_lcm(self, a: np.ndarray, b: np.ndarray, mode: str = 'gcd') -> np.ndarray:
@@ -151,52 +151,58 @@ class BCHEncoder:
     
     def encode(self, message: np.ndarray) -> np.ndarray:
         """Encode message using systematic BCH encoding.
-        
+
         c(x) = m(x) * x^(n-k) + [m(x) * x^(n-k) mod g(x)]
+
+        Output format: array[i] = coefficient of x^{n-1-i} (high degree first).
+        Systematic: first k bits are message, last (n-k) bits are parity.
         """
         if len(message) != self.params.k:
             raise ValueError(f"Message length {len(message)} != k={self.params.k}")
-        
+
         message = np.array(message, dtype=np.uint8) & 1
-        
+
         # Shift message by (n-k) positions
         parity_len = self.params.n - self.params.k
-        shifted = np.pad(message, (parity_len, 0), 'constant')
-        
+        shifted = np.pad(message, (0, parity_len), 'constant')
+
         # Compute remainder: r(x) = shifted(x) mod g(x)
         _, remainder = self._gf2_poly_divmod(shifted, self.generator_poly)
-        
+
         # Pad remainder to correct length
         if len(remainder) < parity_len:
             remainder = np.pad(remainder, (parity_len - len(remainder), 0), 'constant')
-        else:
+        elif len(remainder) > parity_len:
             remainder = remainder[-parity_len:]
-        
-        # Form codeword: [message | remainder]
+
+        # Form systematic codeword: [message | remainder]
         return np.concatenate([message, remainder]).astype(np.uint8)
     
     def _compute_syndromes(self, received: np.ndarray) -> np.ndarray:
-        """Compute syndromes S_j = r(α^j) for j = 1, 2, ..., 2t."""
+        """Compute syndromes S_j = r(α^j) for j = 1, 2, ..., 2t.
+
+        Array is high-degree-first: array[i] = coefficient of x^{n-1-i}.
+        Syndrome S_j = r(α^j) = sum received[i] * (α^j)^{n-1-i}
+        """
         t = self.params.t
+        n = self.params.n
         syndromes = np.zeros(2 * t, dtype=np.int32)
-        
+
         alpha = 2  # Primitive element
-        
+
         for j in range(1, 2 * t + 1):
-            # Evaluate received polynomial at α^j
-            # received(x) = sum_{i=0}^{n-1} received[i] * x^{n-1-i}
             result = 0
             alpha_j = self.gf.power(alpha, j)
-            
+
             for i in range(len(received)):
                 if received[i]:
-                    # x^{n-1-i} evaluated at α^j is (α^j)^{n-1-i}
-                    power = (self.params.n - 1 - i)  # power of x
+                    # array[i] = coeff of x^{n-1-i}, so exponent = n-1-i
+                    power = n - 1 - i
                     term = self.gf.power(alpha_j, power)
                     result = self.gf.add(result, term)
-            
+
             syndromes[j - 1] = result
-        
+
         return syndromes
 
 
@@ -209,84 +215,91 @@ class BCHDecoder:
         self.encoder = BCHEncoder(params)
     
     def decode(self, received: np.ndarray) -> np.ndarray:
-        """Decode received word."""
+        """Decode received word.
+
+        For high-degree-first format:
+        - array[0:k] = message bits
+        - array[k:n] = parity bits
+        """
         if len(received) != self.params.n:
             raise ValueError(f"Received length {len(received)} != n={self.params.n}")
-        
+
         received = np.array(received, dtype=np.uint8) & 1
-        
+
         # Compute syndromes
         syndromes = self.encoder._compute_syndromes(received)
-        
+
         # Check if valid codeword (all syndromes zero)
         if np.all(syndromes == 0):
             return received[:self.params.k]
-        
+
         # Find error locator polynomial
         sigma = self._berlekamp_massey(syndromes)
-        
+
         # Find error locations using Chien search
         error_locations = self._chien_search(sigma)
-        
+
         # Check if correctable
         if len(error_locations) > self.params.t:
             raise RuntimeError(f"Too many errors: {len(error_locations)} > {self.params.t}")
-        
+
         if len(error_locations) != len(sigma) - 1:
             raise RuntimeError(f"Cannot correct: found {len(error_locations)} roots but degree is {len(sigma)-1}")
-        
+
         # Correct errors
         corrected = received.copy()
         for loc in error_locations:
             if 0 <= loc < len(corrected):
                 corrected[loc] ^= 1
-        
+
         # Verify correction
         final_syndromes = self.encoder._compute_syndromes(corrected)
         if not np.all(final_syndromes == 0):
             raise RuntimeError("Decoding failed - errors not fully corrected")
-        
+
         return corrected[:self.params.k]
     
     def _berlekamp_massey(self, syndromes: np.ndarray) -> np.ndarray:
         """Berlekamp-Massey algorithm to find error locator polynomial.
-        
+
         Returns sigma(x) = 1 + sigma_1*x + sigma_2*x^2 + ... + sigma_L*x^L
         """
         n = len(syndromes)
         t = self.params.t
-        
+
         # Initialize
         sigma = np.zeros(t + 1, dtype=np.int32)
         sigma[0] = 1  # sigma_0 = 1
-        
+
         b = np.zeros(t + 1, dtype=np.int32)
         b[0] = 1
-        
+
         L = 0  # Current number of errors
         m = 1  # Number of iterations since L updated
-        
+
         for i in range(n):
             # Compute discrepancy delta
             delta = syndromes[i]
-            for j in range(1, L + 1):
-                if sigma[j] != 0 and syndromes[i - j] != 0:
-                    term = self.gf.multiply(sigma[j], syndromes[i - j])
+            for j in range(1, min(L + 1, t + 1)):
+                # Check bounds before accessing syndromes
+                idx = i - j
+                if idx >= 0 and idx < n and j < len(sigma) and sigma[j] != 0 and syndromes[idx] != 0:
+                    term = self.gf.multiply(sigma[j], syndromes[idx])
                     delta = self.gf.add(delta, term)
-            
+
             if delta == 0:
                 # No discrepancy
                 m += 1
             elif 2 * L <= i:
                 # Update sigma and L
                 sigma_new = sigma.copy()
-                
+
                 # sigma_new(x) = sigma(x) - delta * b(x) * x^m
                 for j in range(t + 1 - m):
                     if b[j] != 0:
                         term = self.gf.multiply(delta, b[j])
                         sigma_new[j + m] = self.gf.add(sigma_new[j + m], term)
-                
+
                 # b(x) = sigma(x) / delta
                 if delta != 1:
                     delta_inv = self.gf.inverse(delta)
@@ -296,7 +309,7 @@ class BCHDecoder:
                             b[j] = self.gf.multiply(b[j], delta_inv)
                 else:
                     b = sigma.copy()
-                
+
                 sigma = sigma_new
                 L = i + 1 - L
                 m = 1
@@ -307,36 +320,41 @@ class BCHDecoder:
                         term = self.gf.multiply(delta, b[j])
                         sigma[j + m] = self.gf.add(sigma[j + m], term)
                 m += 1
-        
+
         # Truncate to actual length
         sigma = sigma[:L + 1]
         return sigma
     
     def _chien_search(self, sigma: np.ndarray) -> List[int]:
         """Chien search to find roots of error locator polynomial.
-        
-        Returns list of error positions in the codeword.
+
+        Returns list of error positions as array indices.
+
+        Syndrome convention: array[i] = coeff of x^{n-1-i}, so
+        error at array index i contributes α^{j*(n-1-i)} to S_j.
+        Error locator polynomial has root at α^{-(n-1-i)} = α^{(i+1) % n}.
+        Chien search evaluates sigma at α^{(n-k) % n} for k = 0..n-1.
+        When sigma(α^{(n-k) % n}) = 0, the array index is n-1-k.
         """
         error_positions = []
-        
-        # Search through all possible locations
-        # For each i, check if sigma(α^(-i)) = 0
-        for i in range(self.params.n):
-            # Evaluate sigma at α^(-i)
+        n = self.params.n
+
+        for k in range(n):
+            # Evaluate sigma at alpha^{(n-k) % n}
             result = 0
-            alpha_inv_i = self.gf.power(2, (-i) % (self.gf.q - 1))
-            
+            alpha_power = self.gf.power(2, (n - k) % n)
+
             x_power = 1  # x^0 = 1
             for coeff in sigma:
                 if coeff != 0:
                     term = self.gf.multiply(coeff, x_power)
                     result = self.gf.add(result, term)
-                x_power = self.gf.multiply(x_power, alpha_inv_i)
-            
+                x_power = self.gf.multiply(x_power, alpha_power)
+
             if result == 0:
-                # Found a root - error at position i
-                error_positions.append(i)
-        
+                # Root found at alpha^{(n-k) % n} → array index = n-1-k
+                error_positions.append(n - 1 - k)
+
         return error_positions
 
 

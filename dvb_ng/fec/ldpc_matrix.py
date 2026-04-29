@@ -19,6 +19,13 @@ from dataclasses import dataclass
 from typing import Dict, Tuple, Optional, List
 from enum import Enum
 
+# Try to import scipy sparse for memory-efficient matrices
+try:
+    from scipy import sparse as _scipy_sparse
+    _HAS_SCIPY = True
+except ImportError:
+    _HAS_SCIPY = False
+
 
 class FrameType(Enum):
     """DVB-S2 frame types."""
@@ -175,14 +182,17 @@ class LDPCMatrix:
                 if base[i, j] == -1:
                     base[i, j] = np.random.randint(0, self.params.Z)
         
-        # Parity part: dual-diagonal structure (typical for LDPC)
+        # Parity part: lower-triangular structure for efficient encoding
+        # Each row i connects to parity blocks at i (main diagonal) and
+        # optionally i+1 (sub-diagonal). This ensures H_parity is invertible
+        # and enables O(m) backward-substitution encoding.
         for i in range(m_b):
-            # Main diagonal
+            # Main diagonal: identity block
             if i < parity_cols:
                 base[i, info_cols + i] = 0
-            # Adjacent diagonal
+            # Sub-diagonal: identity block (for all rows except last)
             if i + 1 < parity_cols:
-                base[i, info_cols + ((i + 1) % parity_cols)] = 0
+                base[i, info_cols + i + 1] = 0
         
         # Ensure parity columns also have connections
         for j in range(info_cols, n_b):
@@ -194,33 +204,57 @@ class LDPCMatrix:
         
         return base
     
-    def _expand_to_full_matrix(self) -> np.ndarray:
-        """Expand base matrix to full parity-check matrix.
+    def _expand_to_full_matrix(self):
+        """Expand base matrix to full parity-check matrix (sparse).
         
         Each entry in base matrix expands to Z×Z block:
         - -1 -> Z×Z zero matrix
         - v (>=0) -> Z×Z circulant permutation matrix with shift v
         
         Returns:
-            Full binary matrix H with shape (m, n)
+            scipy.sparse.csr_matrix (or dense np.ndarray if scipy unavailable)
         """
         Z = self.params.Z
         m_b, n_b = self.base_matrix.shape
         m = m_b * Z
         n = n_b * Z
         
-        # Initialize full matrix
-        H = np.zeros((m, n), dtype=np.uint8)
+        if _HAS_SCIPY:
+            return self._expand_to_sparse(Z, m_b, n_b, m, n)
+        else:
+            return self._expand_to_dense(Z, m_b, n_b, m, n)
+    
+    def _expand_to_sparse(self, Z, m_b, n_b, m, n):
+        """Build sparse CSR matrix from base matrix."""
+        rows = []
+        cols = []
         
-        # Expand each block
         for bi in range(m_b):
             for bj in range(n_b):
                 shift = self.base_matrix[bi, bj]
                 if shift >= 0:
-                    # Create Z×Z circulant permutation matrix
+                    # Circulant permutation: ones at (i, (i+shift)%Z)
+                    base_row = bi * Z
+                    base_col = bj * Z
+                    for i_local in range(Z):
+                        rows.append(base_row + i_local)
+                        cols.append(base_col + (i_local + shift) % Z)
+        
+        data = np.ones(len(rows), dtype=np.uint8)
+        H_sparse = _scipy_sparse.coo_matrix(
+            (data, (rows, cols)), shape=(m, n), dtype=np.uint8
+        )
+        return H_sparse.tocsr()
+    
+    def _expand_to_dense(self, Z, m_b, n_b, m, n):
+        """Fallback: build dense numpy array."""
+        H = np.zeros((m, n), dtype=np.uint8)
+        for bi in range(m_b):
+            for bj in range(n_b):
+                shift = self.base_matrix[bi, bj]
+                if shift >= 0:
                     block = self._create_circulant_block(Z, shift)
                     H[bi*Z:(bi+1)*Z, bj*Z:(bj+1)*Z] = block
-        
         return H
     
     def _create_circulant_block(self, Z: int, shift: int) -> np.ndarray:
@@ -243,10 +277,14 @@ class LDPCMatrix:
     
     def get_check_equation(self, check_idx: int) -> List[int]:
         """Get variable nodes connected to a check node."""
+        if _HAS_SCIPY and hasattr(self.H, 'indices'):
+            return list(self.H[check_idx].indices)
         return [int(v) for v in np.where(self.H[check_idx, :] == 1)[0]]
     
     def get_variable_connections(self, var_idx: int) -> List[int]:
         """Get check nodes connected to a variable node."""
+        if _HAS_SCIPY and hasattr(self.H, 'getcol'):
+            return list(self.H.getcol(var_idx).indices)
         return [int(c) for c in np.where(self.H[:, var_idx] == 1)[0]]
     
     def check_codeword(self, codeword: np.ndarray) -> bool:
@@ -271,8 +309,16 @@ class LDPCMatrix:
         Returns:
             Dictionary with matrix statistics
         """
-        row_weights = self.H.sum(axis=1)
-        col_weights = self.H.sum(axis=0)
+        if _HAS_SCIPY and hasattr(self.H, 'sum'):
+            row_weights = np.array(self.H.sum(axis=1)).flatten()
+            col_weights = np.array(self.H.sum(axis=0)).flatten()
+            nnz = self.H.nnz
+            total_size = self.H.shape[0] * self.H.shape[1]
+        else:
+            row_weights = self.H.sum(axis=1)
+            col_weights = self.H.sum(axis=0)
+            nnz = np.sum(self.H)
+            total_size = self.H.size
         
         return {
             'shape': self.H.shape,
@@ -280,7 +326,7 @@ class LDPCMatrix:
             'k': self.params.k,
             'm': self.params.m,
             'Z': self.params.Z,
-            'density': np.sum(self.H) / self.H.size,
+            'density': nnz / total_size,
             'min_row_weight': int(np.min(row_weights)),
             'max_row_weight': int(np.max(row_weights)),
             'avg_row_weight': float(np.mean(row_weights)),

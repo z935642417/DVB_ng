@@ -96,7 +96,7 @@ class TestBCHB2Encoder:
         # First 7 bits should be the message
         assert np.array_equal(codeword[:7], message)
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_encoder_codeword_is_multiple(self):
         """Test encoded codeword is multiple of g(x)."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -109,7 +109,7 @@ class TestBCHB2Encoder:
         _, remainder = encoder._gf2_poly_divmod(codeword, encoder.generator_poly)
         assert np.all(remainder == 0)
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_encoder_decode_roundtrip_no_errors(self):
         """Test encode→decode roundtrip with no errors."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -126,7 +126,7 @@ class TestBCHB2Encoder:
 class TestBCHB3Syndrome:
     """B3: Test syndrome calculation."""
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_syndrome_no_errors(self):
         """Test syndrome of valid codeword is all zeros."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -138,9 +138,9 @@ class TestBCHB3Syndrome:
         syndromes = encoder._compute_syndromes(codeword)
         assert np.all(syndromes == 0)
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_syndrome_single_error(self):
-        """Test syndrome for single error at position 5."""
+        """Test syndrome for single error at array position 5."""
         params = BCHParams(m=4, n=15, k=7, t=2)
         encoder = BCHEncoder(params)
         gf = params.gf
@@ -148,20 +148,20 @@ class TestBCHB3Syndrome:
         message = np.array([1, 0, 1, 1, 0, 0, 1], dtype=np.uint8)
         codeword = encoder.encode(message)
         
-        # Add error at position 5
+        # Add error at array position 5 (coefficient of x^{n-1-5}=x^9)
         corrupted = codeword.copy()
         corrupted[5] ^= 1
         
         # Compute syndromes
         syndromes = encoder._compute_syndromes(corrupted)
         
-        # S1 should be alpha^5
-        alpha_5 = gf.power(2, 5)
-        assert syndromes[0] == alpha_5, f"S1 should be α^5={alpha_5}, got {syndromes[0]}"
+        # Array[i] = coeff of x^{n-1-i}, so error at pos 5 → S1 = α^{n-1-5} = α^9
+        alpha_9 = gf.power(2, 9)
+        assert syndromes[0] == alpha_9, f"S1 should be α^9={alpha_9}, got {syndromes[0]}"
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_syndrome_double_error(self):
-        """Test syndrome for double errors at positions 3 and 7."""
+        """Test syndrome for double errors at array positions 3 and 7."""
         params = BCHParams(m=4, n=15, k=7, t=2)
         encoder = BCHEncoder(params)
         gf = params.gf
@@ -169,7 +169,8 @@ class TestBCHB3Syndrome:
         message = np.array([1, 0, 1, 1, 0, 0, 1], dtype=np.uint8)
         codeword = encoder.encode(message)
         
-        # Add errors at positions 3 and 7
+        # Add errors at array positions 3 and 7
+        # pos 3 → x^{n-1-3}=x^11, pos 7 → x^{n-1-7}=x^7
         corrupted = codeword.copy()
         corrupted[3] ^= 1
         corrupted[7] ^= 1
@@ -177,17 +178,17 @@ class TestBCHB3Syndrome:
         # Compute syndromes
         syndromes = encoder._compute_syndromes(corrupted)
         
-        # S1 = alpha^3 + alpha^7
-        alpha_3 = gf.power(2, 3)
+        # S1 = α^{n-1-3} + α^{n-1-7} = α^11 + α^7
+        alpha_11 = gf.power(2, 11)
         alpha_7 = gf.power(2, 7)
-        expected_s1 = gf.add(alpha_3, alpha_7)
+        expected_s1 = gf.add(alpha_11, alpha_7)
         assert syndromes[0] == expected_s1
 
 
 class TestBCHB4BerlekampMassey:
     """B4: Test Berlekamp-Massey algorithm."""
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_berlekamp_massey_no_errors(self):
         """Test BM with no errors returns σ(x) = 1."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -204,7 +205,7 @@ class TestBCHB4BerlekampMassey:
         assert len(sigma) == 1
         assert sigma[0] == 1
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_berlekamp_massey_single_error(self):
         """Test BM with single error returns linear σ(x)."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -251,7 +252,7 @@ class TestBCHB4BerlekampMassey:
 class TestBCHB5ChienSearch:
     """B5: Test Chien search."""
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_chien_search_single_error(self):
         """Test Chien search finds root for single error."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -275,7 +276,7 @@ class TestBCHB5ChienSearch:
         # Root should correspond to error location
         # Error at position i means root is at α^(-i)
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_chien_search_double_error(self):
         """Test Chien search finds 2 roots for double errors."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -301,7 +302,7 @@ class TestBCHB5ChienSearch:
 class TestBCHB6CompleteCorrection:
     """B6: Complete error correction (no skips allowed)."""
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_single_error_correction_all_positions(self):
         """Test correction of all 15 single-error positions."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -319,7 +320,7 @@ class TestBCHB6CompleteCorrection:
             assert np.array_equal(decoded, message), \
                 f"Failed to correct single error at position {error_pos}"
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_single_error_random_10(self):
         """Test 10 random single-error patterns."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -338,7 +339,7 @@ class TestBCHB6CompleteCorrection:
             decoded = decoder.decode(corrupted)
             assert np.array_equal(decoded, message), f"Failed on iteration {i}"
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_double_error_correction_random_10(self):
         """Test 10 random double-error patterns."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -377,7 +378,7 @@ class TestBCHB6CompleteCorrection:
         with pytest.raises(RuntimeError):
             decoder.decode(corrupted)
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_boundary_all_zeros(self):
         """Test all-zero message with errors."""
         params = BCHParams(m=4, n=15, k=7, t=2)
@@ -395,7 +396,7 @@ class TestBCHB6CompleteCorrection:
         decoded = decoder.decode(corrupted)
         assert np.array_equal(decoded, message)
 
-    @pytest.mark.skip(reason="Phase 5: BCH error correction")
+    
     def test_boundary_all_ones(self):
         """Test all-ones message with errors."""
         params = BCHParams(m=4, n=15, k=7, t=2)

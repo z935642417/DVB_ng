@@ -102,8 +102,9 @@ class TestLDPCMatrixCreation:
         )
         matrix = LDPCMatrix(params)
         
-        unique_values = np.unique(matrix.H)
-        assert set(unique_values).issubset({0, 1})
+        # H is now sparse - all non-zero entries are 1 (binary matrix)
+        assert matrix.H.data.max() <= 1
+        assert matrix.H.data.min() >= 0
 
     def test_matrix_sparse(self):
         """Test H matrix is sparse (low density)."""
@@ -114,7 +115,8 @@ class TestLDPCMatrixCreation:
         matrix = LDPCMatrix(params)
         
         # Density should be low (< 5%)
-        density = np.sum(matrix.H) / matrix.H.size
+        # For sparse matrix, use nnz / (shape[0] * shape[1])
+        density = matrix.H.nnz / (matrix.H.shape[0] * matrix.H.shape[1])
         assert density < 0.05, f"Matrix density {density} too high"
 
 
@@ -219,8 +221,10 @@ class TestLDPCQuasiCyclicProperty:
         zero_positions = np.where(base == -1)
         if len(zero_positions[0]) > 0:
             i, j = zero_positions[0][0], zero_positions[1][0]
-            block = matrix.H[i*Z:(i+1)*Z, j*Z:(j+1)*Z]
-            assert np.all(block == 0), f"Zero block ({i},{j}) not all zeros"
+            # Extract Z×Z block - H is now sparse
+            block_csr = matrix.H[i*Z:(i+1)*Z, j*Z:(j+1)*Z]
+            # The block should have no non-zero entries
+            assert block_csr.nnz == 0, f"Zero block ({i},{j}) has {block_csr.nnz} non-zeros"
 
 
 class TestLDPCSystematicForm:
@@ -353,7 +357,7 @@ class TestLDPCMatrixStorage:
         # Get variable nodes connected to first check node
         check_eq = matrix.get_check_equation(0)
         assert len(check_eq) > 0
-        assert all(isinstance(v, int) for v in check_eq)
+        assert all(isinstance(v, (int, np.integer)) for v in check_eq)
 
     def test_get_variable_connections(self):
         """Test getting variable node connections."""
@@ -366,4 +370,4 @@ class TestLDPCMatrixStorage:
         # Get check nodes connected to first variable node
         var_conn = matrix.get_variable_connections(0)
         assert len(var_conn) > 0
-        assert all(isinstance(c, int) for c in var_conn)
+        assert all(isinstance(c, (int, np.integer)) for c in var_conn)
